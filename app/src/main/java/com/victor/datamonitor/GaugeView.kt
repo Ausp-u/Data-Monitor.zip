@@ -13,6 +13,8 @@ class GaugeView(ctx: Context) : View(ctx) {
     var arcColor = Color.parseColor("#1E88E5")
     var big = ""
     var small = ""
+    var trackColor = Color.parseColor("#E8EDF3")
+    var subColor = Color.parseColor("#6B7280")
 
     private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -37,6 +39,8 @@ class GaugeView(ctx: Context) : View(ctx) {
         val s = minOf(w, height.toFloat())
         val stroke = s * 0.085f
         track.strokeWidth = stroke
+        track.color = trackColor
+        smallPaint.color = subColor
         arc.strokeWidth = stroke
         arc.color = arcColor
         val pad = stroke
