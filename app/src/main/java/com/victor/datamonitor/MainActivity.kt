@@ -266,7 +266,7 @@ class MainActivity : Activity() {
         }
 
         val now = System.currentTimeMillis()
-        val label = when (days) { 0 -> "today"; 7 -> "last 7 days"; else -> "last 30 days" }
+        val periodLabel = when (days) { 0 -> "today"; 7 -> "last 7 days"; else -> "last 30 days" }
 
         when (mode) {
             0 -> {
@@ -282,13 +282,13 @@ class MainActivity : Activity() {
                         } catch (e: Exception) { it.packageName }
                         Pair(name, it.totalTimeInForeground)
                     }
-                body.addView(summary("Screen time ($label)", fmtTime(rows.sumOf { it.second }), BLUE, "Across all apps"))
+                body.addView(summary("Screen time ($periodLabel)", fmtTime(rows.sumOf { it.second }), BLUE, "Across all apps"))
                 body.addView(appRows("Time by app", rows) { fmtTime(it) })
             }
             1 -> {
                 val start = startOfPeriod(now)
                 val total = DataStats.total(this, start, now)
-                body.addView(summary("Mobile data ($label)", DataStats.fmt(total), GREEN, "Whole phone, mobile data only"))
+                body.addView(summary("Mobile data ($periodLabel)", DataStats.fmt(total), GREEN, "Whole phone, mobile data only"))
                 body.addView(appRows("Data by app", DataStats.byApp(this, start, now)) { DataStats.fmt(it) })
             }
             else -> {
