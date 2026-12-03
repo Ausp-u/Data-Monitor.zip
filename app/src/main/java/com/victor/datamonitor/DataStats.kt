@@ -5,6 +5,9 @@ import android.app.usage.NetworkStatsManager
 import android.content.Context
 import android.net.ConnectivityManager
 
+/** One row in a usage list: app name, package (for its icon) and amount (bytes or milliseconds). */
+data class AppUse(val name: String, val pkg: String?, val value: Long)
+
 object DataStats {
 
     private fun nsm(ctx: Context) =
@@ -16,7 +19,6 @@ object DataStats {
         b.rxBytes + b.txBytes
     } catch (e: Exception) { 0L }
 
-    /** Mobile data per uid. */
     private fun byUid(ctx: Context, start: Long, end: Long): Map<Int, Long> {
         val out = HashMap<Int, Long>()
         try {
@@ -31,28 +33,28 @@ object DataStats {
         return out
     }
 
-    /** Mobile data per app name, biggest first. */
-    fun byApp(ctx: Context, start: Long, end: Long): List<Pair<String, Long>> {
-        val merged = HashMap<String, Long>()
+    /** Mobile data per app, biggest first. */
+    fun byApp(ctx: Context, start: Long, end: Long): List<AppUse> {
+        val merged = HashMap<String, AppUse>()
         for ((uid, bytes) in byUid(ctx, start, end)) {
             if (bytes <= 0) continue
-            val name = label(ctx, uid)
-            merged[name] = (merged[name] ?: 0L) + bytes
+            val id = identify(ctx, uid)
+            val prev = merged[id.first]
+            merged[id.first] = AppUse(id.first, prev?.pkg ?: id.second, (prev?.value ?: 0L) + bytes)
         }
-        return merged.toList().sortedByDescending { it.second }
+        return merged.values.sortedByDescending { it.value }
     }
 
-    private fun label(ctx: Context, uid: Int): String {
+    private fun identify(ctx: Context, uid: Int): Pair<String, String?> {
+        if (uid == NetworkStats.Bucket.UID_REMOVED) return Pair("Removed apps", null)
+        if (uid == NetworkStats.Bucket.UID_TETHERING) return Pair("Hotspot / tethering", null)
         val pm = ctx.packageManager
-        return when (uid) {
-            NetworkStats.Bucket.UID_REMOVED -> "Removed apps"
-            NetworkStats.Bucket.UID_TETHERING -> "Hotspot / tethering"
-            else -> {
-                val pk = pm.getPackagesForUid(uid)
-                if (pk.isNullOrEmpty()) "System ($uid)" else try {
-                    pm.getApplicationLabel(pm.getApplicationInfo(pk[0], 0)).toString()
-                } catch (e: Exception) { pk[0] }
-            }
+        val pk = pm.getPackagesForUid(uid)
+        if (pk.isNullOrEmpty()) return Pair("System ($uid)", null)
+        return try {
+            Pair(pm.getApplicationLabel(pm.getApplicationInfo(pk[0], 0)).toString(), pk[0])
+        } catch (e: Exception) {
+            Pair(pk[0], pk[0])
         }
     }
 

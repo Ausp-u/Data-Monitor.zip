@@ -11,6 +11,7 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
@@ -21,6 +22,7 @@ import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -40,12 +42,17 @@ class MainActivity : Activity() {
     private val YELLOW = Color.parseColor("#F4C20D")
     private val LIME = Color.parseColor("#8BC34A")
     private val WHITE = Color.WHITE
+    private val DAY = 24L * 60 * 60 * 1000
 
     private var BG = 0
     private var CARD = 0
     private var TEXT = 0
     private var MUTED = 0
     private var TRACK = 0
+    private var ACCENT = 0
+    private var STROKE = 0
+    private var H1 = 0
+    private var H2 = 0
     private var dark = false
     private var scale = 1.0f
 
@@ -55,18 +62,26 @@ class MainActivity : Activity() {
     private lateinit var subtitle: TextView
     private lateinit var periodBar: LinearLayout
     private lateinit var bundleBtn: TextView
+    private lateinit var bundleBar: LinearLayout
+    private lateinit var pSince: TextView
+    private lateinit var pCustom: TextView
     private lateinit var body: LinearLayout
     private val modeTabs = ArrayList<TabItem>()
     private val periodPills = ArrayList<Pair<TextView, Int>>()
 
-    private var days = 0   // 0 = today, 7 = week, 30 = month
-    private var mode = 0   // 0 = bundle, 1 = data, 2 = time, 3 = settings
+    private var days = 0            // 0 = today, 7 = week, 30 = month, -1 = custom range
+    private var mode = 0            // 0 = bundle, 1 = data, 2 = time, 3 = settings
+    private var prevMode = 0
+    private var bundleCustom = false
+    private var customStart = 0L
+    private var customEnd = 0L
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
-    private fun rounded(color: Int, r: Int) = GradientDrawable().apply {
+    private fun rounded(color: Int, r: Int, outline: Int = 0) = GradientDrawable().apply {
         setColor(color)
         cornerRadius = dp(r).toFloat()
+        if (outline != 0) setStroke(dp(1), outline)
     }
 
     private fun label(s: String, size: Float, color: Int, bold: Boolean = false) =
@@ -79,7 +94,7 @@ class MainActivity : Activity() {
 
     private fun card(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        background = rounded(CARD, 20)
+        background = rounded(CARD, 20, if (dark) STROKE else 0)
         setPadding(dp(18), dp(16), dp(18), dp(16))
         elevation = dp(3).toFloat()
         layoutParams = LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(0, 0, 0, dp(14)) }
@@ -93,6 +108,11 @@ class MainActivity : Activity() {
         setPadding(0, dp(10), 0, dp(10))
         layoutParams = LinearLayout.LayoutParams(0, WRAP, 1f).apply { setMargins(dp(4), 0, dp(4), 0) }
         setOnClickListener { onClick() }
+    }
+
+    private fun stylePill(t: TextView, selected: Boolean) {
+        t.background = rounded(if (selected) ACCENT else CARD, 22, if (!selected && dark) STROKE else 0)
+        t.setTextColor(if (selected) WHITE else MUTED)
     }
 
     private fun tab(name: String, iconType: Int, onClick: () -> Unit): TabItem {
@@ -114,7 +134,7 @@ class MainActivity : Activity() {
 
     private fun styleTab(t: TabItem, selected: Boolean) {
         t.box.background = rounded(if (selected) WHITE else Color.parseColor("#33FFFFFF"), 22)
-        val c = if (selected) BLUE else WHITE
+        val c = if (selected) ACCENT else WHITE
         t.icon.color = c
         t.txt.setTextColor(c)
     }
@@ -129,18 +149,25 @@ class MainActivity : Activity() {
         }
         scale = when (sp.getInt("font", 1)) { 0 -> 0.9f; 2 -> 1.2f; else -> 1.0f }
         if (dark) {
-            BG = Color.parseColor("#0E1621"); CARD = Color.parseColor("#1B2635")
-            TEXT = Color.parseColor("#E8EEF6"); MUTED = Color.parseColor("#9AA7B8")
-            TRACK = Color.parseColor("#2A3647")
+            BG = Color.parseColor("#081A52"); CARD = Color.parseColor("#12307A")
+            TEXT = Color.parseColor("#EAF1FF"); MUTED = Color.parseColor("#9DB2E0")
+            TRACK = Color.parseColor("#26408F"); ACCENT = Color.parseColor("#1E88E5")
+            STROKE = Color.parseColor("#3366D9")
+            H1 = Color.parseColor("#1E5BD8"); H2 = Color.parseColor("#0D3BA8")
         } else {
-            BG = Color.parseColor("#F2F5F9"); CARD = WHITE
+            BG = Color.parseColor("#F3F8F4"); CARD = WHITE
             TEXT = Color.parseColor("#1F2937"); MUTED = Color.parseColor("#6B7280")
-            TRACK = Color.parseColor("#E8EDF3")
+            TRACK = Color.parseColor("#E3EAE5"); ACCENT = Color.parseColor("#12A04A")
+            STROKE = 0
+            H1 = Color.parseColor("#1DB954"); H2 = Color.parseColor("#0F9D58")
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val now = System.currentTimeMillis()
+        customStart = dayStart(now)
+        customEnd = now
         loadSettings()
         buildUi()
         if (Build.VERSION.SDK_INT >= 33) {
@@ -148,8 +175,27 @@ class MainActivity : Activity() {
         }
     }
 
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        when {
+            mode == 3 -> { mode = prevMode; load() }
+            mode != 0 -> { mode = 0; load() }
+            else -> super.onBackPressed()
+        }
+    }
+
+    private fun openSettings() {
+        if (mode == 3) {
+            mode = prevMode
+        } else {
+            prevMode = mode
+            mode = 3
+        }
+        load()
+    }
+
     private fun buildUi() {
-        window.statusBarColor = Color.parseColor("#1E5BD8")
+        window.statusBarColor = H1
         modeTabs.clear()
         periodPills.clear()
 
@@ -160,30 +206,31 @@ class MainActivity : Activity() {
 
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(20), dp(16), dp(18))
-            val r = dp(28).toFloat()
-            background = GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(Color.parseColor("#1E5BD8"), Color.parseColor("#14A85B"))
-            ).apply { cornerRadii = floatArrayOf(0f, 0f, 0f, 0f, r, r, r, r) }
-            elevation = dp(6).toFloat()
+            setPadding(dp(16), dp(16), dp(16), dp(2))
+            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(H1, H2))
         }
         val topRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(0, 0, 0, dp(12)) }
+        }
+        val logo = ImageView(this).apply {
+            setImageResource(R.mipmap.ic_launcher)
+            layoutParams = LinearLayout.LayoutParams(dp(46), dp(46)).apply { setMargins(dp(2), 0, dp(10), 0) }
         }
         val titles = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, WRAP, 1f)
         }
-        titles.addView(label("Data Monitor", 24f, WHITE, true).apply { setPadding(dp(4), 0, 0, 0) })
-        subtitle = label("", 14f, Color.parseColor("#E6F0FF")).apply { setPadding(dp(4), 0, 0, dp(14)) }
+        titles.addView(label("Data Monitor", 22f, WHITE, true))
+        subtitle = label("", 14f, Color.parseColor("#E6F0FF"))
         titles.addView(subtitle)
         val gear = IconView(this, 3).apply {
             color = WHITE
-            layoutParams = LinearLayout.LayoutParams(dp(30), dp(30)).apply { setMargins(0, 0, dp(4), dp(10)) }
-            setOnClickListener { mode = 3; load() }
+            layoutParams = LinearLayout.LayoutParams(dp(30), dp(30)).apply { setMargins(0, 0, dp(4), 0) }
+            setOnClickListener { openSettings() }
         }
+        topRow.addView(logo)
         topRow.addView(titles)
         topRow.addView(gear)
         header.addView(topRow)
@@ -197,28 +244,44 @@ class MainActivity : Activity() {
         header.addView(modeBar)
         root.addView(header)
 
+        root.addView(WaveView(
+            this, H2, BG,
+            if (dark) Color.parseColor("#3300D4FF") else Color.parseColor("#44FFFFFF")
+        ).apply { layoutParams = LinearLayout.LayoutParams(MATCH, dp(34)) })
+
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(16), dp(16), dp(24))
+            setPadding(dp(16), dp(4), dp(16), dp(24))
         }
         periodBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(0, 0, 0, dp(14)) }
         }
-        listOf("Today" to 0, "Week" to 7, "Month" to 30).forEach { (n, d) ->
-            val t = pill(n) { days = d; load() }
+        listOf("Today" to 0, "Week" to 7, "Month" to 30, "Custom" to -1).forEach { (n, d) ->
+            val t = pill(n) {
+                if (d == -1) rangeDialog(false) else { days = d; load() }
+            }
             periodPills.add(Pair(t, d))
             periodBar.addView(t)
         }
         bundleBtn = pill("Set / change bundle") { bundleDialog() }.apply {
-            layoutParams = LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(0, 0, 0, dp(14)) }
-            background = rounded(GREEN, 22)
+            layoutParams = LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(0, 0, 0, dp(10)) }
+            background = rounded(ACCENT, 22)
             setTextColor(WHITE)
         }
+        bundleBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(0, 0, 0, dp(14)) }
+        }
+        pSince = pill("Since bought") { bundleCustom = false; load() }
+        pCustom = pill("Custom range") { rangeDialog(true) }
+        bundleBar.addView(pSince)
+        bundleBar.addView(pCustom)
         body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
         content.addView(periodBar)
         content.addView(bundleBtn)
+        content.addView(bundleBar)
         content.addView(body)
         content.addView(label("\u00A9 Auspicious 2026. All rights reserved.", 12f, MUTED).apply {
             gravity = Gravity.CENTER
@@ -242,13 +305,39 @@ class MainActivity : Activity() {
         return m == AppOpsManager.MODE_ALLOWED
     }
 
-    private fun startOfPeriod(now: Long): Long =
-        if (days == 0) {
-            Calendar.getInstance().apply {
-                set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
-                set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
-            }.timeInMillis
-        } else now - days * 24L * 60 * 60 * 1000
+    // ---------- time helpers ----------
+
+    private fun dayStart(ms: Long): Long = Calendar.getInstance().apply {
+        timeInMillis = ms
+        set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+
+    private fun periodStart(now: Long): Long = when (days) {
+        -1 -> customStart
+        0 -> dayStart(now)
+        else -> now - days * DAY
+    }
+
+    private fun periodEnd(now: Long): Long = if (days == -1) minOf(customEnd, now) else now
+
+    private fun rangeText(): String {
+        val f = SimpleDateFormat("d MMM", Locale.getDefault())
+        val fy = SimpleDateFormat("d MMM yyyy", Locale.getDefault())
+        return if (dayStart(customStart) == dayStart(customEnd)) fy.format(customStart)
+        else "${f.format(customStart)} - ${fy.format(customEnd)}"
+    }
+
+    // ---------- building blocks ----------
+
+    private fun iconFor(pkg: String?): Drawable {
+        val pm = packageManager
+        return try {
+            if (pkg != null) pm.getApplicationIcon(pkg) else pm.defaultActivityIcon
+        } catch (e: Exception) {
+            pm.defaultActivityIcon
+        }
+    }
 
     private fun summary(title: String, big: String, color: Int, caption: String): LinearLayout {
         val c = card()
@@ -258,7 +347,7 @@ class MainActivity : Activity() {
         return c
     }
 
-    private fun appRows(title: String, items: List<Pair<String, Long>>, fmt: (Long) -> String): LinearLayout {
+    private fun appRows(title: String, items: List<AppUse>, fmt: (Long) -> String): LinearLayout {
         val c = card()
         c.addView(label(title, 16f, TEXT, true))
         c.addView(label("Red = uses the most, green = uses the least", 12f, MUTED))
@@ -266,9 +355,9 @@ class MainActivity : Activity() {
             c.addView(label("Nothing recorded for this period yet.", 14f, MUTED).apply { setPadding(0, dp(10), 0, 0) })
             return c
         }
-        val max = items.maxOf { it.second }.coerceAtLeast(1L)
-        for ((name, v) in items.take(30)) {
-            val ratio = v.toDouble() / max
+        val max = items.maxOf { it.value }.coerceAtLeast(1L)
+        for (item in items.take(30)) {
+            val ratio = item.value.toDouble() / max
             val color = when {
                 ratio >= 0.80 -> RED
                 ratio >= 0.55 -> ORANGE
@@ -276,29 +365,45 @@ class MainActivity : Activity() {
                 ratio >= 0.15 -> LIME
                 else -> GREEN
             }
+            val rowBox = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(12), 0, dp(2))
+            }
+            val iv = ImageView(this).apply {
+                setImageDrawable(iconFor(item.pkg))
+                layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { setMargins(0, 0, dp(12), 0) }
+            }
+            val col = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, WRAP, 1f)
+            }
             val top = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
-                setPadding(0, dp(14), 0, dp(6))
+                setPadding(0, 0, 0, dp(6))
             }
-            top.addView(label(name, 14f, TEXT).apply {
+            top.addView(label(item.name, 14f, TEXT).apply {
                 layoutParams = LinearLayout.LayoutParams(0, WRAP, 1f)
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
             })
-            top.addView(label(fmt(v), 14f, color, true))
+            top.addView(label(fmt(item.value), 14f, color, true))
             val track = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 weightSum = 1000f
                 background = rounded(TRACK, 6)
                 layoutParams = LinearLayout.LayoutParams(MATCH, dp(8))
             }
-            val w = maxOf(1, (v * 1000 / max).toInt())
+            val w = maxOf(1, (item.value * 1000 / max).toInt())
             track.addView(View(this).apply {
                 background = rounded(color, 6)
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, w.toFloat())
             })
-            c.addView(top)
-            c.addView(track)
+            col.addView(top)
+            col.addView(track)
+            rowBox.addView(iv)
+            rowBox.addView(col)
+            c.addView(rowBox)
         }
         return c
     }
@@ -319,7 +424,7 @@ class MainActivity : Activity() {
         }
         options.forEachIndexed { i, n ->
             row.addView(pill(n) { onPick(i) }.apply {
-                background = rounded(if (i == selected) BLUE else TRACK, 22)
+                background = rounded(if (i == selected) ACCENT else TRACK, 22)
                 setTextColor(if (i == selected) WHITE else MUTED)
             })
         }
@@ -340,22 +445,27 @@ class MainActivity : Activity() {
             sp.edit().putInt("font", it).apply()
             loadSettings(); buildUi(); load()
         })
-        c.addView(label("Tap Bundle, Data or Time above to go back.", 12f, MUTED))
+        c.addView(label("Press the phone's Back button to return to the previous page.", 12f, MUTED))
         return c
     }
 
+    // ---------- main screen ----------
+
     private fun load() {
         subtitle.text = "Hello, ${BundleStore.name(this)}"
-        modeTabs.forEachIndexed { i, t -> styleTab(t, i == mode) }
-        periodPills.forEach { (t, d) ->
-            t.background = rounded(if (d == days) BLUE else CARD, 22)
-            t.setTextColor(if (d == days) WHITE else MUTED)
-        }
+        modeTabs.forEachIndexed { i, t -> styleTab(t, mode != 3 && i == mode) }
+        periodPills.forEach { (t, d) -> stylePill(t, d == days) }
+        stylePill(pSince, !bundleCustom)
+        stylePill(pCustom, bundleCustom)
         periodBar.visibility = if (mode == 1 || mode == 2) View.VISIBLE else View.GONE
         bundleBtn.visibility = if (mode == 0) View.VISIBLE else View.GONE
+        bundleBar.visibility = if (mode == 0 && BundleStore.isSet(this)) View.VISIBLE else View.GONE
         body.removeAllViews()
 
         if (mode == 3) {
+            periodBar.visibility = View.GONE
+            bundleBtn.visibility = View.GONE
+            bundleBar.visibility = View.GONE
             body.addView(settingsCard())
             return
         }
@@ -363,6 +473,7 @@ class MainActivity : Activity() {
         if (!hasAccess()) {
             periodBar.visibility = View.GONE
             bundleBtn.visibility = View.GONE
+            bundleBar.visibility = View.GONE
             val c = card()
             c.addView(label("Permission needed", 16f, RED, true))
             c.addView(label(
@@ -381,7 +492,7 @@ class MainActivity : Activity() {
         }
 
         val now = System.currentTimeMillis()
-        val periodLabel = when (days) { 0 -> "today"; 7 -> "last 7 days"; else -> "last 30 days" }
+        val periodLabel = when (days) { 0 -> "today"; 7 -> "last 7 days"; 30 -> "last 30 days"; else -> rangeText() }
 
         when (mode) {
             0 -> {
@@ -396,8 +507,9 @@ class MainActivity : Activity() {
                 } else {
                     BundleMonitor.check(this)
                     val start = BundleStore.start(this)
+                    val countFrom = BundleStore.countStart(this)
                     val size = BundleStore.sizeBytes(this)
-                    val used = DataStats.total(this, start, now)
+                    val used = DataStats.total(this, countFrom, now)
                     val pct = (used * 100.0 / size).toInt()
                     val color = when {
                         pct >= 90 -> RED
@@ -407,7 +519,7 @@ class MainActivity : Activity() {
                     }
                     if (pct >= 80) {
                         val warn = card().apply {
-                            background = rounded(if (dark) Color.parseColor("#3A1F20") else Color.parseColor("#FDECEA"), 16)
+                            background = rounded(if (dark) Color.parseColor("#4A1F28") else Color.parseColor("#FDECEA"), 16)
                         }
                         warn.addView(label(
                             if (pct >= 100) "Your bundle is finished." else "Your bundle is running low.",
@@ -435,45 +547,150 @@ class MainActivity : Activity() {
                     g.addView(stats)
                     val df = SimpleDateFormat("d MMM yyyy, HH:mm", Locale.getDefault())
                     g.addView(label("Bought: ${df.format(start)}", 12f, MUTED).apply { setPadding(0, dp(12), 0, 0) })
+                    g.addView(label("Counted from ${df.format(countFrom)} (Android records usage by the hour).", 12f, MUTED))
                     g.addView(label(
                         "Estimate from phone measurements. Your network may show slightly different figures.",
                         12f, MUTED
                     ))
                     body.addView(g)
-                    body.addView(appRows("Bundle usage by app", DataStats.byApp(this, start, now)) { DataStats.fmt(it) })
+                    if (bundleCustom) {
+                        val e = minOf(customEnd, now)
+                        body.addView(summary("Used in ${rangeText()}", DataStats.fmt(DataStats.total(this, customStart, e)), BLUE, "Mobile data in the selected period"))
+                        body.addView(appRows("Usage by app", DataStats.byApp(this, customStart, e)) { DataStats.fmt(it) })
+                    } else {
+                        body.addView(appRows("Bundle usage by app", DataStats.byApp(this, countFrom, now)) { DataStats.fmt(it) })
+                    }
                 }
             }
             1 -> {
-                val start = startOfPeriod(now)
-                val total = DataStats.total(this, start, now)
+                val start = periodStart(now)
+                val end = periodEnd(now)
+                val total = DataStats.total(this, start, end)
                 body.addView(summary("Mobile data ($periodLabel)", DataStats.fmt(total), GREEN, "Whole phone, mobile data only"))
-                body.addView(appRows("Data by app", DataStats.byApp(this, start, now)) { DataStats.fmt(it) })
+                body.addView(appRows("Data by app", DataStats.byApp(this, start, end)) { DataStats.fmt(it) })
             }
             else -> {
-                val start = startOfPeriod(now)
+                val start = periodStart(now)
+                val end = periodEnd(now)
                 val usm = getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
                 val pm = packageManager
-                val rows = usm.queryAndAggregateUsageStats(start, now).values
+                val rows = usm.queryAndAggregateUsageStats(start, end).values
                     .filter { it.totalTimeInForeground > 60_000 }
                     .sortedByDescending { it.totalTimeInForeground }
                     .map {
                         val name = try {
                             pm.getApplicationLabel(pm.getApplicationInfo(it.packageName, 0)).toString()
                         } catch (e: Exception) { it.packageName }
-                        Pair(name, it.totalTimeInForeground)
+                        AppUse(name, it.packageName, it.totalTimeInForeground)
                     }
-                body.addView(summary("Screen time ($periodLabel)", fmtTime(rows.sumOf { it.second }), BLUE, "Across all apps"))
+                body.addView(summary("Screen time ($periodLabel)", fmtTime(rows.sumOf { it.value }), BLUE, "Across all apps"))
                 body.addView(appRows("Time by app", rows) { fmtTime(it) })
             }
         }
     }
 
-    private fun bundleDialog() {
-        val themeId = if (dark) android.R.style.Theme_DeviceDefault_Dialog_Alert
-        else android.R.style.Theme_DeviceDefault_Light_Dialog_Alert
-        val txtColor = if (dark) Color.parseColor("#E8EEF6") else Color.parseColor("#1F2937")
-        val btnBg = if (dark) Color.parseColor("#3A4658") else Color.parseColor("#E8EDF3")
+    // ---------- dialogs ----------
 
+    private val themeId: Int
+        get() = if (dark) android.R.style.Theme_DeviceDefault_Dialog_Alert
+        else android.R.style.Theme_DeviceDefault_Light_Dialog_Alert
+    private val dlgText: Int
+        get() = if (dark) Color.parseColor("#E8EEF6") else Color.parseColor("#1F2937")
+    private val dlgBtn: Int
+        get() = if (dark) Color.parseColor("#3A4658") else Color.parseColor("#E8EDF3")
+
+    private fun smallLabel(s: String) = TextView(this).apply {
+        text = s
+        textSize = 13f
+        setTextColor(dlgText)
+        setPadding(0, dp(14), 0, dp(4))
+    }
+
+    private fun dialogButton(s: String) = TextView(this).apply {
+        text = s
+        textSize = 16f
+        gravity = Gravity.CENTER
+        setTextColor(dlgText)
+        setTypeface(typeface, Typeface.BOLD)
+        background = rounded(dlgBtn, 12)
+        setPadding(0, dp(12), 0, dp(12))
+        layoutParams = LinearLayout.LayoutParams(MATCH, WRAP)
+    }
+
+    private fun pickDate(cal: Calendar, onSet: () -> Unit) {
+        val dlg = DatePickerDialog(
+            this, themeId,
+            DatePickerDialog.OnDateSetListener { _, y, m, d ->
+                cal.set(Calendar.YEAR, y); cal.set(Calendar.MONTH, m); cal.set(Calendar.DAY_OF_MONTH, d)
+                onSet()
+            },
+            cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH)
+        )
+        dlg.datePicker.maxDate = System.currentTimeMillis()
+        dlg.show()
+    }
+
+    private fun rangeDialog(forBundle: Boolean) {
+        val from = Calendar.getInstance().apply { timeInMillis = customStart }
+        val to = Calendar.getInstance().apply { timeInMillis = minOf(customEnd, System.currentTimeMillis()) }
+        val df = SimpleDateFormat("EEE, d MMM yyyy", Locale.getDefault())
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+        }
+        val fromBtn = dialogButton(df.format(from.time))
+        val toBtn = dialogButton(df.format(to.time))
+        fun refresh() {
+            fromBtn.text = df.format(from.time)
+            toBtn.text = df.format(to.time)
+        }
+        fun preset(fromBack: Int, toBack: Int) {
+            val now = System.currentTimeMillis()
+            from.timeInMillis = now - fromBack * DAY
+            to.timeInMillis = now - toBack * DAY
+            refresh()
+        }
+        fun presetPill(txt: String, fb: Int, tb: Int) = pill(txt) { preset(fb, tb) }.apply {
+            background = rounded(dlgBtn, 12)
+            setTextColor(dlgText)
+            textSize = 12f
+        }
+        val presets = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        presets.addView(presetPill("Yesterday", 1, 1))
+        presets.addView(presetPill("Last 2 days", 1, 0))
+        presets.addView(presetPill("Last 3 days", 2, 0))
+
+        fromBtn.setOnClickListener { pickDate(from) { refresh() } }
+        toBtn.setOnClickListener { pickDate(to) { refresh() } }
+
+        box.addView(smallLabel("Quick choices"))
+        box.addView(presets)
+        box.addView(smallLabel("From date (tap to change)"))
+        box.addView(fromBtn)
+        box.addView(smallLabel("To date (tap to change)"))
+        box.addView(toBtn)
+
+        AlertDialog.Builder(this, themeId)
+            .setTitle("Choose a period")
+            .setView(ScrollView(this).apply { addView(box) })
+            .setPositiveButton("Show") { _, _ ->
+                val a = dayStart(from.timeInMillis)
+                val b = dayStart(to.timeInMillis) + DAY - 1
+                if (b < a) {
+                    Toast.makeText(this, "The end date is before the start date", Toast.LENGTH_SHORT).show()
+                } else {
+                    customStart = a
+                    customEnd = b
+                    if (forBundle) bundleCustom = true else days = -1
+                    load()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun bundleDialog() {
         val cal = Calendar.getInstance()
         if (BundleStore.isSet(this)) cal.timeInMillis = BundleStore.start(this)
         val df = SimpleDateFormat("EEE, d MMM yyyy", Locale.getDefault())
@@ -496,38 +713,9 @@ class MainActivity : Activity() {
                 setText(String.format(Locale.US, "%.2f", BundleStore.sizeBytes(this@MainActivity) / 1e9))
             }
         }
-
-        fun small(s: String) = TextView(this).apply {
-            text = s
-            textSize = 13f
-            setTextColor(txtColor)
-            setPadding(0, dp(14), 0, dp(4))
-        }
-        fun button(s: String) = TextView(this).apply {
-            text = s
-            textSize = 16f
-            gravity = Gravity.CENTER
-            setTextColor(txtColor)
-            setTypeface(typeface, Typeface.BOLD)
-            background = rounded(btnBg, 12)
-            setPadding(0, dp(12), 0, dp(12))
-            layoutParams = LinearLayout.LayoutParams(MATCH, WRAP)
-        }
-
-        val dateBtn = button(df.format(cal.time))
-        val timeBtn = button(tf.format(cal.time))
-        dateBtn.setOnClickListener {
-            val dlg = DatePickerDialog(
-                this, themeId,
-                DatePickerDialog.OnDateSetListener { _, y, m, d ->
-                    cal.set(Calendar.YEAR, y); cal.set(Calendar.MONTH, m); cal.set(Calendar.DAY_OF_MONTH, d)
-                    dateBtn.text = df.format(cal.time)
-                },
-                cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH)
-            )
-            dlg.datePicker.maxDate = System.currentTimeMillis()
-            dlg.show()
-        }
+        val dateBtn = dialogButton(df.format(cal.time))
+        val timeBtn = dialogButton(tf.format(cal.time))
+        dateBtn.setOnClickListener { pickDate(cal) { dateBtn.text = df.format(cal.time) } }
         timeBtn.setOnClickListener {
             TimePickerDialog(
                 this, themeId,
@@ -541,9 +729,9 @@ class MainActivity : Activity() {
 
         box.addView(name)
         box.addView(size)
-        box.addView(small("Date the bundle was bought (tap to change)"))
+        box.addView(smallLabel("Date the bundle was bought (tap to change)"))
         box.addView(dateBtn)
-        box.addView(small("Time the bundle was bought (tap to change)"))
+        box.addView(smallLabel("Time the bundle was bought (tap to change)"))
         box.addView(timeBtn)
 
         AlertDialog.Builder(this, themeId)

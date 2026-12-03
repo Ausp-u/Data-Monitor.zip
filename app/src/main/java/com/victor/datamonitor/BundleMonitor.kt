@@ -11,7 +11,7 @@ object BundleMonitor {
     fun check(ctx: Context) {
         if (!BundleStore.isSet(ctx)) return
         val now = System.currentTimeMillis()
-        val start = BundleStore.start(ctx)
+        val start = BundleStore.countStart(ctx)
         val size = BundleStore.sizeBytes(ctx)
         val used = DataStats.total(ctx, start, now)
         val pct = (used * 100.0 / size).toInt()
@@ -22,7 +22,7 @@ object BundleMonitor {
         val remaining = maxOf(0L, size - used)
         val sb = StringBuilder()
         sb.append("Used ${DataStats.fmt(used)} of ${DataStats.fmt(size)}. Remaining ${DataStats.fmt(remaining)}.")
-        for ((name, bytes) in apps) sb.append("\n$name - ${DataStats.fmt(bytes)}")
+        for (a in apps) sb.append("\n${a.name} - ${DataStats.fmt(a.value)}")
 
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.createNotificationChannel(
