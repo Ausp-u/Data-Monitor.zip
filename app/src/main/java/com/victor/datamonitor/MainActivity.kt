@@ -728,7 +728,6 @@ class MainActivity : Activity() {
 
     private fun bundleDialog() {
         val cal = Calendar.getInstance()
-        if (BundleStore.isSet(this)) cal.timeInMillis = BundleStore.start(this)
         val df = SimpleDateFormat("EEE, d MMM yyyy", Locale.getDefault())
         val tf = SimpleDateFormat("HH:mm", Locale.getDefault())
 
@@ -745,9 +744,6 @@ class MainActivity : Activity() {
         val size = EditText(this).apply {
             hint = "Bundle size in GB (e.g. 3)"
             inputType = dec
-            if (BundleStore.isSet(this@MainActivity)) {
-                setText(String.format(Locale.US, "%.2f", BundleStore.sizeBytes(this@MainActivity) / 1e9))
-            }
         }
         val dateBtn = dialogButton(df.format(cal.time))
         val timeBtn = dialogButton(tf.format(cal.time))
@@ -763,12 +759,22 @@ class MainActivity : Activity() {
             ).show()
         }
 
+        val nowBtn = dialogButton("Use current date and time").apply {
+            layoutParams = LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(0, dp(12), 0, 0) }
+            setOnClickListener {
+                cal.timeInMillis = System.currentTimeMillis()
+                dateBtn.text = df.format(cal.time)
+                timeBtn.text = tf.format(cal.time)
+            }
+        }
+
         box.addView(name)
         box.addView(size)
         box.addView(smallLabel("Date the bundle was bought (tap to change)"))
         box.addView(dateBtn)
         box.addView(smallLabel("Time the bundle was bought (tap to change)"))
         box.addView(timeBtn)
+        box.addView(nowBtn)
 
         AlertDialog.Builder(this, themeId)
             .setTitle("Set bundle")
