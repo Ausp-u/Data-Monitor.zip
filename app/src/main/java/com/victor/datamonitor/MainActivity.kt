@@ -63,8 +63,7 @@ class MainActivity : Activity() {
     private lateinit var periodBar: LinearLayout
     private lateinit var bundleBtn: TextView
     private lateinit var bundleBar: LinearLayout
-    private lateinit var pSince: TextView
-    private lateinit var pCustom: TextView
+    private val bundlePills = ArrayList<Pair<TextView, Int>>()
     private lateinit var body: LinearLayout
     private val modeTabs = ArrayList<TabItem>()
     private val periodPills = ArrayList<Pair<TextView, Int>>()
@@ -72,7 +71,7 @@ class MainActivity : Activity() {
     private var days = 0            // 0 = today, 7 = week, 30 = month, -1 = custom range
     private var mode = 0            // 0 = bundle, 1 = data, 2 = time, 3 = settings
     private var prevMode = 0
-    private var bundleCustom = false
+    private var bundlePeriod = 0    // 0 = since bought, 1 = today, 7 = week, -1 = custom
     private var customStart = 0L
     private var customEnd = 0L
 
@@ -178,18 +177,18 @@ class MainActivity : Activity() {
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
         when {
-            mode == 3 -> { mode = prevMode; load() }
+            mode >= 3 -> { mode = prevMode; load() }
             mode != 0 -> { mode = 0; load() }
             else -> super.onBackPressed()
         }
     }
 
-    private fun openSettings() {
-        if (mode == 3) {
+    private fun openPage(page: Int) {
+        if (mode == page) {
             mode = prevMode
         } else {
-            prevMode = mode
-            mode = 3
+            if (mode < 3) prevMode = mode
+            mode = page
         }
         load()
     }
@@ -198,6 +197,7 @@ class MainActivity : Activity() {
         window.statusBarColor = H1
         modeTabs.clear()
         periodPills.clear()
+        bundlePills.clear()
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -225,13 +225,19 @@ class MainActivity : Activity() {
         titles.addView(label("Data Monitor", 22f, WHITE, true))
         subtitle = label("", 14f, Color.parseColor("#E6F0FF"))
         titles.addView(subtitle)
+        val bell = IconView(this, 4).apply {
+            color = WHITE
+            layoutParams = LinearLayout.LayoutParams(dp(28), dp(28)).apply { setMargins(0, 0, dp(14), 0) }
+            setOnClickListener { openPage(4) }
+        }
         val gear = IconView(this, 3).apply {
             color = WHITE
-            layoutParams = LinearLayout.LayoutParams(dp(30), dp(30)).apply { setMargins(0, 0, dp(4), 0) }
-            setOnClickListener { openSettings() }
+            layoutParams = LinearLayout.LayoutParams(dp(28), dp(28)).apply { setMargins(0, 0, dp(4), 0) }
+            setOnClickListener { openPage(3) }
         }
         topRow.addView(logo)
         topRow.addView(titles)
+        topRow.addView(bell)
         topRow.addView(gear)
         header.addView(topRow)
 
@@ -273,10 +279,19 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(0, 0, 0, dp(14)) }
         }
-        pSince = pill("Since bought") { bundleCustom = false; load() }
-        pCustom = pill("Custom range") { rangeDialog(true) }
-        bundleBar.addView(pSince)
-        bundleBar.addView(pCustom)
+        listOf("Since bought" to 0, "Today" to 1, "Week" to 7, "Custom" to -1).forEach { (n, p) ->
+            val t = pill(n) {
+                if (p == -1) rangeDialog(true) else { bundlePeriod = p; load() }
+            }.apply {
+                textSize = 13f * scale
+                maxLines = 1
+                if (p == 0) {
+                    layoutParams = LinearLayout.LayoutParams(0, WRAP, 1.8f).apply { setMargins(dp(4), 0, dp(4), 0) }
+                }
+            }
+            bundlePills.add(Pair(t, p))
+            bundleBar.addView(t)
+        }
         body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
         content.addView(periodBar)
@@ -294,7 +309,8 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        if (BundleStore.isSet(this)) BundleJobService.schedule(this)
+        BundleJobService.schedule(this)
+        try { LimitMonitor.check(this) } catch (e: Exception) { }
         load()
     }
 
@@ -453,20 +469,19 @@ class MainActivity : Activity() {
 
     private fun load() {
         subtitle.text = "Hello, ${BundleStore.name(this)}"
-        modeTabs.forEachIndexed { i, t -> styleTab(t, mode != 3 && i == mode) }
+        modeTabs.forEachIndexed { i, t -> styleTab(t, mode < 3 && i == mode) }
         periodPills.forEach { (t, d) -> stylePill(t, d == days) }
-        stylePill(pSince, !bundleCustom)
-        stylePill(pCustom, bundleCustom)
+        bundlePills.forEach { (t, p) -> stylePill(t, p == bundlePeriod) }
         periodBar.visibility = if (mode == 1 || mode == 2) View.VISIBLE else View.GONE
         bundleBtn.visibility = if (mode == 0) View.VISIBLE else View.GONE
         bundleBar.visibility = if (mode == 0 && BundleStore.isSet(this)) View.VISIBLE else View.GONE
         body.removeAllViews()
 
-        if (mode == 3) {
+        if (mode >= 3) {
             periodBar.visibility = View.GONE
             bundleBtn.visibility = View.GONE
             bundleBar.visibility = View.GONE
-            body.addView(settingsCard())
+            if (mode == 3) body.addView(settingsCard()) else addLimitsPage()
             return
         }
 
@@ -553,10 +568,12 @@ class MainActivity : Activity() {
                         12f, MUTED
                     ))
                     body.addView(g)
-                    if (bundleCustom) {
-                        val e = minOf(customEnd, now)
-                        body.addView(summary("Used in ${rangeText()}", DataStats.fmt(DataStats.total(this, customStart, e)), BLUE, "Mobile data in the selected period"))
-                        body.addView(appRows("Usage by app", DataStats.byApp(this, customStart, e)) { DataStats.fmt(it) })
+                    if (bundlePeriod != 0) {
+                        val s = when (bundlePeriod) { 1 -> dayStart(now); 7 -> now - 7 * DAY; else -> customStart }
+                        val e = if (bundlePeriod == -1) minOf(customEnd, now) else now
+                        val lbl = when (bundlePeriod) { 1 -> "today"; 7 -> "last 7 days"; else -> rangeText() }
+                        body.addView(summary("Mobile data ($lbl)", DataStats.fmt(DataStats.total(this, s, e)), BLUE, "Whole phone, mobile data only"))
+                        body.addView(appRows("Usage by app", DataStats.byApp(this, s, e)) { DataStats.fmt(it) })
                     } else {
                         body.addView(appRows("Bundle usage by app", DataStats.byApp(this, countFrom, now)) { DataStats.fmt(it) })
                     }
@@ -682,7 +699,7 @@ class MainActivity : Activity() {
                 } else {
                     customStart = a
                     customEnd = b
-                    if (forBundle) bundleCustom = true else days = -1
+                    if (forBundle) bundlePeriod = -1 else days = -1
                     load()
                 }
             }
@@ -746,6 +763,209 @@ class MainActivity : Activity() {
                 } else {
                     BundleStore.save(this, gb, cal.timeInMillis, name.text.toString().ifBlank { "Victor" })
                     BundleJobService.schedule(this)
+                    load()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    // ---------- limits ----------
+
+    private fun addLimitsPage() {
+        val intro = card()
+        intro.addView(label("Usage limits", 18f, TEXT, true))
+        intro.addView(label(
+            "Get a reminder when an app uses too much data or time. You are warned at 80% and again when the limit is reached.",
+            13f, MUTED
+        ).apply { setPadding(0, dp(6), 0, dp(12)) })
+        intro.addView(pill("Add a limit") { limitDialog() }.apply {
+            layoutParams = LinearLayout.LayoutParams(MATCH, WRAP)
+            background = rounded(ACCENT, 22)
+            setTextColor(WHITE)
+        })
+        body.addView(intro)
+
+        val list = LimitStore.all(this)
+        if (list.isEmpty()) {
+            val c = card()
+            c.addView(label("No limits yet", 16f, TEXT, true))
+            c.addView(label("Example: WhatsApp, Data, Daily, 200 MB.", 13f, MUTED).apply { setPadding(0, dp(6), 0, 0) })
+            body.addView(c)
+        } else {
+            val now = System.currentTimeMillis()
+            for (l in list) body.addView(limitCard(l, now))
+        }
+    }
+
+    private fun limitCard(l: Limit, now: Long): LinearLayout {
+        val c = card()
+        val used = LimitMonitor.used(this, l, LimitMonitor.windowStart(l.period, now), now)
+        val ratio = used.toDouble() / l.amount.coerceAtLeast(1L)
+        val color = when {
+            ratio >= 1.0 -> RED
+            ratio >= 0.8 -> ORANGE
+            ratio >= 0.6 -> YELLOW
+            else -> GREEN
+        }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        row.addView(ImageView(this).apply {
+            setImageDrawable(iconFor(l.pkg))
+            layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { setMargins(0, 0, dp(12), 0) }
+        })
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, WRAP, 1f)
+        }
+        col.addView(label(l.name, 15f, TEXT, true))
+        val kindName = if (l.kind == 0) "Data" else "Time"
+        col.addView(label("$kindName - ${LimitMonitor.periodNames[l.period]}", 12f, MUTED))
+        row.addView(col)
+        row.addView(label("Delete", 13f, RED, true).apply {
+            setPadding(dp(10), dp(8), 0, dp(8))
+            setOnClickListener { confirmDelete(l) }
+        })
+        c.addView(row)
+        val pct = (ratio * 100).toInt()
+        c.addView(label(
+            "${LimitMonitor.fmtAmount(l.kind, used)} of ${LimitMonitor.fmtAmount(l.kind, l.amount)} ($pct%)",
+            14f, color, true
+        ).apply { setPadding(0, dp(12), 0, dp(6)) })
+        val track = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            weightSum = 1000f
+            background = rounded(TRACK, 6)
+            layoutParams = LinearLayout.LayoutParams(MATCH, dp(8))
+        }
+        val w = maxOf(1f, minOf(1000f, (ratio * 1000).toFloat()))
+        track.addView(View(this).apply {
+            background = rounded(color, 6)
+            layoutParams = LinearLayout.LayoutParams(0, MATCH, w)
+        })
+        c.addView(track)
+        return c
+    }
+
+    private fun confirmDelete(l: Limit) {
+        AlertDialog.Builder(this, themeId)
+            .setTitle("Delete this limit?")
+            .setMessage(l.name)
+            .setPositiveButton("Delete") { _, _ ->
+                LimitStore.remove(this, l.id)
+                load()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun chooseApp(onPick: (String?, String) -> Unit) {
+        val pm = packageManager
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val apps = pm.queryIntentActivities(intent, 0)
+            .map { Pair(it.loadLabel(pm).toString(), it.activityInfo.packageName) }
+            .distinctBy { it.second }
+            .sortedBy { it.first.lowercase() }
+        val names = arrayOf("All apps (total)") + apps.map { it.first }
+        AlertDialog.Builder(this, themeId)
+            .setTitle("Choose app")
+            .setItems(names) { _, i ->
+                if (i == 0) onPick(null, "All apps (total)") else onPick(apps[i - 1].second, apps[i - 1].first)
+            }
+            .show()
+    }
+
+    private fun choiceRow(options: List<String>, initial: Int, onChange: (Int) -> Unit): LinearLayout {
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val pills = ArrayList<TextView>()
+        fun restyle(sel: Int) {
+            pills.forEachIndexed { i, t ->
+                t.background = rounded(if (i == sel) ACCENT else dlgBtn, 12)
+                t.setTextColor(if (i == sel) WHITE else dlgText)
+            }
+        }
+        options.forEachIndexed { i, n ->
+            val t = pill(n) { restyle(i); onChange(i) }.apply { textSize = 13f }
+            pills.add(t)
+            row.addView(t)
+        }
+        restyle(initial)
+        return row
+    }
+
+    private fun limitDialog() {
+        var kind = 0
+        var period = 0
+        var unit = 0
+        var selPkg: String? = null
+        var selName = "All apps (total)"
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+        }
+        val unitHolder = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(0, WRAP, 1.5f)
+        }
+        fun buildUnit() {
+            unitHolder.removeAllViews()
+            val opts = if (kind == 0) listOf("MB", "GB") else listOf("Min", "Hours")
+            unit = 0
+            unitHolder.addView(choiceRow(opts, 0) { unit = it }.apply {
+                layoutParams = LinearLayout.LayoutParams(MATCH, WRAP)
+            })
+        }
+        buildUnit()
+
+        val appBtn = dialogButton(selName)
+        appBtn.setOnClickListener {
+            chooseApp { pk, nm ->
+                selPkg = pk
+                selName = nm
+                appBtn.text = nm
+            }
+        }
+        val amountEt = EditText(this).apply {
+            hint = "e.g. 200"
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            layoutParams = LinearLayout.LayoutParams(0, WRAP, 1f)
+        }
+        val amountRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        amountRow.addView(amountEt)
+        amountRow.addView(unitHolder)
+
+        box.addView(smallLabel("What to limit"))
+        box.addView(choiceRow(listOf("Data", "Time"), 0) { kind = it; buildUnit() })
+        box.addView(smallLabel("Period"))
+        box.addView(choiceRow(listOf("Daily", "Weekly", "Monthly"), 0) { period = it })
+        box.addView(smallLabel("App (tap to choose)"))
+        box.addView(appBtn)
+        box.addView(smallLabel("Limit"))
+        box.addView(amountRow)
+
+        AlertDialog.Builder(this, themeId)
+            .setTitle("Add a limit")
+            .setView(ScrollView(this).apply { addView(box) })
+            .setPositiveButton("Save") { _, _ ->
+                val v = amountEt.text.toString().replace(',', '.').toDoubleOrNull()
+                if (v == null || v <= 0.0) {
+                    Toast.makeText(this, "Enter an amount", Toast.LENGTH_SHORT).show()
+                } else {
+                    val amount = if (kind == 0) {
+                        (v * (if (unit == 0) 1e6 else 1e9)).toLong()
+                    } else {
+                        (v * (if (unit == 0) 60_000.0 else 3_600_000.0)).toLong()
+                    }
+                    val nm = if (selPkg == null) (if (kind == 0) "All apps" else "Screen time") else selName
+                    LimitStore.add(this, Limit(System.currentTimeMillis().toString(), kind, period, selPkg, nm, amount))
+                    BundleJobService.schedule(this)
+                    try { LimitMonitor.check(this) } catch (e: Exception) { }
                     load()
                 }
             }

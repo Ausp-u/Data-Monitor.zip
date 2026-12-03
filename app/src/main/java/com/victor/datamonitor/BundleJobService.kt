@@ -10,6 +10,7 @@ import android.content.Context
 class BundleJobService : JobService() {
     override fun onStartJob(params: JobParameters?): Boolean {
         try { BundleMonitor.check(applicationContext) } catch (e: Exception) { }
+        try { LimitMonitor.check(applicationContext) } catch (e: Exception) { }
         return false
     }
 
