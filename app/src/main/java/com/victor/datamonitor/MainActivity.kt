@@ -13,6 +13,7 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Process
@@ -310,6 +311,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         BundleJobService.schedule(this)
+        MonitorService.ensure(this)
         try { LimitMonitor.check(this) } catch (e: Exception) { }
         load()
     }
@@ -460,6 +462,23 @@ class MainActivity : Activity() {
         c.addView(segmented(listOf("Small", "Medium", "Large"), sp.getInt("font", 1)) {
             sp.edit().putInt("font", it).apply()
             loadSettings(); buildUi(); load()
+        })
+        c.addView(label("Real-time alerts", 13f, MUTED))
+        c.addView(segmented(listOf("On", "Off"), if (sp.getBoolean("live", true)) 0 else 1) {
+            sp.edit().putBoolean("live", it == 0).apply()
+            if (it == 0) MonitorService.ensure(this) else MonitorService.stop(this)
+            load()
+        })
+        c.addView(label("On keeps a small notification so alerts arrive within about a minute.", 12f, MUTED).apply {
+            setPadding(0, 0, 0, dp(12))
+        })
+        c.addView(pill("Allow background running") { askBatteryExemption() }.apply {
+            layoutParams = LinearLayout.LayoutParams(MATCH, WRAP)
+            background = rounded(ACCENT, 22)
+            setTextColor(WHITE)
+        })
+        c.addView(label("Recommended, so your phone does not stop the alerts.", 12f, MUTED).apply {
+            setPadding(0, dp(8), 0, dp(14))
         })
         c.addView(label("Press the phone's Back button to return to the previous page.", 12f, MUTED))
         return c
@@ -763,11 +782,24 @@ class MainActivity : Activity() {
                 } else {
                     BundleStore.save(this, gb, cal.timeInMillis, name.text.toString().ifBlank { "Victor" })
                     BundleJobService.schedule(this)
+                    MonitorService.ensure(this)
                     load()
                 }
             }
             .setNegativeButton("Cancel", null)
             .show()
+    }
+
+    private fun askBatteryExemption() {
+        try {
+            startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                data = Uri.parse("package:$packageName")
+            })
+        } catch (e: Exception) {
+            try {
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            } catch (e2: Exception) { }
+        }
     }
 
     // ---------- limits ----------
@@ -965,6 +997,7 @@ class MainActivity : Activity() {
                     val nm = if (selPkg == null) (if (kind == 0) "All apps" else "Screen time") else selName
                     LimitStore.add(this, Limit(System.currentTimeMillis().toString(), kind, period, selPkg, nm, amount))
                     BundleJobService.schedule(this)
+                    MonitorService.ensure(this)
                     try { LimitMonitor.check(this) } catch (e: Exception) { }
                     load()
                 }
