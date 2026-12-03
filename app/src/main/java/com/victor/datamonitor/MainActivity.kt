@@ -541,9 +541,8 @@ class MainActivity : Activity() {
                 } else {
                     BundleMonitor.check(this)
                     val start = BundleStore.start(this)
-                    val countFrom = BundleStore.countStart(this)
                     val size = BundleStore.sizeBytes(this)
-                    val used = DataStats.total(this, countFrom, now)
+                    val used = BundleStore.usedSince(this, now)
                     val pct = (used * 100.0 / size).toInt()
                     val color = when {
                         pct >= 90 -> RED
@@ -581,7 +580,7 @@ class MainActivity : Activity() {
                     g.addView(stats)
                     val df = SimpleDateFormat("d MMM yyyy, HH:mm", Locale.getDefault())
                     g.addView(label("Bought: ${df.format(start)}", 12f, MUTED).apply { setPadding(0, dp(12), 0, 0) })
-                    g.addView(label("Counted from ${df.format(countFrom)} (Android records usage by the hour).", 12f, MUTED))
+                    g.addView(label("Android records usage by the hour, so the starting point is an estimate.", 12f, MUTED))
                     g.addView(label(
                         "Estimate from phone measurements. Your network may show slightly different figures.",
                         12f, MUTED
@@ -594,7 +593,7 @@ class MainActivity : Activity() {
                         body.addView(summary("Mobile data ($lbl)", DataStats.fmt(DataStats.total(this, s, e)), BLUE, "Whole phone, mobile data only"))
                         body.addView(appRows("Usage by app", DataStats.byApp(this, s, e)) { DataStats.fmt(it) })
                     } else {
-                        body.addView(appRows("Bundle usage by app", DataStats.byApp(this, countFrom, now)) { DataStats.fmt(it) })
+                        body.addView(appRows("Bundle usage by app", BundleStore.appsSince(this, now)) { DataStats.fmt(it) })
                     }
                 }
             }

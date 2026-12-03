@@ -11,14 +11,13 @@ object BundleMonitor {
     fun check(ctx: Context) {
         if (!BundleStore.isSet(ctx)) return
         val now = System.currentTimeMillis()
-        val start = BundleStore.countStart(ctx)
         val size = BundleStore.sizeBytes(ctx)
-        val used = DataStats.total(ctx, start, now)
+        val used = BundleStore.usedSince(ctx, now)
         val pct = (used * 100.0 / size).toInt()
         val milestone = minOf(100, pct / 10 * 10)
         if (milestone < 10 || milestone <= BundleStore.lastMilestone(ctx)) return
 
-        val apps = DataStats.byApp(ctx, start, now).take(4)
+        val apps = BundleStore.appsSince(ctx, now).take(4)
         val remaining = maxOf(0L, size - used)
         val sb = StringBuilder()
         sb.append("Used ${DataStats.fmt(used)} of ${DataStats.fmt(size)}. Remaining ${DataStats.fmt(remaining)}.")
