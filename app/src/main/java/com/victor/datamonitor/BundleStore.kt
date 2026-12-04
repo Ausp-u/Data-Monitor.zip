@@ -1,6 +1,7 @@
 package com.victor.datamonitor
 
 import android.content.Context
+import org.json.JSONObject
 
 object BundleStore {
     private const val HOUR = 3_600_000L
@@ -12,24 +13,40 @@ object BundleStore {
     fun start(c: Context): Long = p(c).getLong("start", 0L)
     fun baseline(c: Context): Long = p(c).getLong("baseline", 0L)
 
+    /** Time the bundle expires in milliseconds, or 0 if no expiry was set. */
+    fun expiry(c: Context): Long = p(c).getLong("expiry", 0L)
+
     private fun hourStart(ms: Long): Long = ms - ms % HOUR
 
     /** Android stores network usage in hourly slices, so counting begins at the start of the purchase hour. */
     fun countStart(c: Context): Long = hourStart(start(c))
 
+    /** Per-app data used in the purchase hour before the bundle was bought, or null for older saves. */
+    private fun baselineApps(c: Context): Map<String, Long>? {
+        val s = p(c).getString("baselineApps", null) ?: return null
+        return try {
+            val o = JSONObject(s)
+            val m = HashMap<String, Long>()
+            for (k in o.keys()) m[k] = o.getLong(k)
+            m
+        } catch (e: Exception) { null }
+    }
+
     /**
-     * Data already used in the purchase hour, before the bundle was bought.
-     * It is estimated and then taken off, so a bundle bought "now" starts near 0%.
+     * Estimates what the phone, and each app, had already used in the purchase hour before the bundle
+     * was bought. This is taken off so a bundle bought "now" starts near 0%.
      */
-    private fun estimateBaseline(c: Context, startMs: Long): Long {
+    private fun estimate(c: Context, startMs: Long): Pair<Long, Map<String, Long>> {
         val hs = hourStart(startMs)
         val he = hs + HOUR
         val now = System.currentTimeMillis()
         val elapsed = minOf(now, he) - hs
-        if (elapsed <= 0L) return 0L
-        val bucket = DataStats.total(c, hs, he)
+        if (elapsed <= 0L) return Pair(0L, emptyMap<String, Long>())
         val frac = ((startMs - hs).toDouble() / elapsed).coerceIn(0.0, 1.0)
-        return (bucket * frac).toLong()
+        val total = (DataStats.total(c, hs, he) * frac).toLong()
+        val apps = HashMap<String, Long>()
+        for (a in DataStats.byApp(c, hs, he)) apps[a.name] = (a.value * frac).toLong()
+        return Pair(total, apps)
     }
 
     /** Everything the phone used from the start of the purchase hour until now. */
@@ -39,28 +56,36 @@ object BundleStore {
     /** Mobile data used since the bundle was bought. */
     fun usedSince(c: Context, now: Long): Long = maxOf(0L, rawSince(c, now) - baseline(c))
 
-    /** Per-app usage since the bundle was bought (before-purchase share removed proportionally). */
+    /** Per-app usage since the bundle was bought. */
     fun appsSince(c: Context, now: Long): List<AppUse> {
         val apps = DataStats.byApp(c, countStart(c), hourStart(now) + HOUR)
-        val raw = rawSince(c, now)
-        if (raw <= 0L) return apps
-        val keep = usedSince(c, now).toDouble() / raw
-        return apps
-            .map { AppUse(it.name, it.pkg, (it.value * keep).toLong()) }
-            .filter { it.value > 0L }
-            .sortedByDescending { it.value }
+        val base = baselineApps(c)
+        val result = if (base != null) {
+            apps.map { AppUse(it.name, it.pkg, maxOf(0L, it.value - (base[it.name] ?: 0L))) }
+        } else {
+            val raw = rawSince(c, now)
+            if (raw <= 0L) apps else {
+                val keep = usedSince(c, now).toDouble() / raw
+                apps.map { AppUse(it.name, it.pkg, (it.value * keep).toLong()) }
+            }
+        }
+        return result.filter { it.value > 0L }.sortedByDescending { it.value }
     }
 
     fun name(c: Context): String = p(c).getString("name", "Victor") ?: "Victor"
     fun lastMilestone(c: Context): Int = p(c).getInt("last", 0)
     fun setLastMilestone(c: Context, v: Int) = p(c).edit().putInt("last", v).apply()
 
-    fun save(c: Context, sizeGb: Float, startMs: Long, name: String) {
-        val base = try { estimateBaseline(c, startMs) } catch (e: Exception) { 0L }
+    fun save(c: Context, sizeGb: Float, startMs: Long, name: String, expiryMs: Long = 0L) {
+        val est = try { estimate(c, startMs) } catch (e: Exception) { Pair(0L, emptyMap<String, Long>()) }
+        val json = JSONObject()
+        for ((k, v) in est.second) json.put(k, v)
         p(c).edit()
             .putFloat("sizeGb", sizeGb)
             .putLong("start", startMs)
-            .putLong("baseline", base)
+            .putLong("baseline", est.first)
+            .putLong("expiry", expiryMs)
+            .putString("baselineApps", json.toString())
             .putString("name", name)
             .putInt("last", 0)
             .apply()

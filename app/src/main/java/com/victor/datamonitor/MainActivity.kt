@@ -16,6 +16,8 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.Process
 import android.provider.Settings
 import android.text.InputType
@@ -26,6 +28,7 @@ import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import java.text.SimpleDateFormat
@@ -68,6 +71,14 @@ class MainActivity : Activity() {
     private lateinit var body: LinearLayout
     private val modeTabs = ArrayList<TabItem>()
     private val periodPills = ArrayList<Pair<TextView, Int>>()
+
+    private val ui = Handler(Looper.getMainLooper())
+    private val refresh = object : Runnable {
+        override fun run() {
+            if (mode == 0 && BundleStore.expiry(this@MainActivity) > 0L) load()
+            ui.postDelayed(this, 60_000L)
+        }
+    }
 
     private var days = 0            // 0 = today, 7 = week, 30 = month, -1 = custom range
     private var mode = 0            // 0 = bundle, 1 = data, 2 = time, 3 = settings
@@ -314,6 +325,13 @@ class MainActivity : Activity() {
         MonitorService.ensure(this)
         try { LimitMonitor.check(this) } catch (e: Exception) { }
         load()
+        ui.removeCallbacks(refresh)
+        ui.postDelayed(refresh, 60_000L)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        ui.removeCallbacks(refresh)
     }
 
     @Suppress("DEPRECATION")
@@ -361,14 +379,13 @@ class MainActivity : Activity() {
         val c = card()
         c.addView(label(title, 13f, MUTED))
         c.addView(label(big, 36f, color, true).apply { setPadding(0, dp(4), 0, 0) })
-        c.addView(label(caption, 13f, MUTED))
+        if (caption.isNotEmpty()) c.addView(label(caption, 13f, MUTED))
         return c
     }
 
     private fun appRows(title: String, items: List<AppUse>, fmt: (Long) -> String): LinearLayout {
         val c = card()
         c.addView(label(title, 16f, TEXT, true))
-        c.addView(label("Red = uses the most, green = uses the least", 12f, MUTED))
         if (items.isEmpty()) {
             c.addView(label("Nothing recorded for this period yet.", 14f, MUTED).apply { setPadding(0, dp(10), 0, 0) })
             return c
@@ -579,18 +596,15 @@ class MainActivity : Activity() {
                     stats.addView(stat("Bundle", DataStats.fmt(size), TEXT))
                     g.addView(stats)
                     val df = SimpleDateFormat("d MMM yyyy, HH:mm", Locale.getDefault())
-                    g.addView(label("Bought: ${df.format(start)}", 12f, MUTED).apply { setPadding(0, dp(12), 0, 0) })
-                    g.addView(label("Android records usage by the hour, so the starting point is an estimate.", 12f, MUTED))
-                    g.addView(label(
-                        "Estimate from phone measurements. Your network may show slightly different figures.",
-                        12f, MUTED
-                    ))
+                    g.addView(label("Bought at ${df.format(start)}", 12f, MUTED).apply { setPadding(0, dp(12), 0, 0) })
                     body.addView(g)
+                    val expiry = BundleStore.expiry(this)
+                    if (expiry > 0L) body.addView(expiryCard(start, expiry, now))
                     if (bundlePeriod != 0) {
                         val s = when (bundlePeriod) { 1 -> dayStart(now); 7 -> now - 7 * DAY; else -> customStart }
                         val e = if (bundlePeriod == -1) minOf(customEnd, now) else now
                         val lbl = when (bundlePeriod) { 1 -> "today"; 7 -> "last 7 days"; else -> rangeText() }
-                        body.addView(summary("Mobile data ($lbl)", DataStats.fmt(DataStats.total(this, s, e)), BLUE, "Whole phone, mobile data only"))
+                        body.addView(summary("Mobile data ($lbl)", DataStats.fmt(DataStats.total(this, s, e)), BLUE, ""))
                         body.addView(appRows("Usage by app", DataStats.byApp(this, s, e)) { DataStats.fmt(it) })
                     } else {
                         body.addView(appRows("Bundle usage by app", BundleStore.appsSince(this, now)) { DataStats.fmt(it) })
@@ -601,7 +615,7 @@ class MainActivity : Activity() {
                 val start = periodStart(now)
                 val end = periodEnd(now)
                 val total = DataStats.total(this, start, end)
-                body.addView(summary("Mobile data ($periodLabel)", DataStats.fmt(total), GREEN, "Whole phone, mobile data only"))
+                body.addView(summary("Mobile data ($periodLabel)", DataStats.fmt(total), GREEN, ""))
                 body.addView(appRows("Data by app", DataStats.byApp(this, start, end)) { DataStats.fmt(it) })
             }
             else -> {
@@ -618,7 +632,7 @@ class MainActivity : Activity() {
                         } catch (e: Exception) { it.packageName }
                         AppUse(name, it.packageName, it.totalTimeInForeground)
                     }
-                body.addView(summary("Screen time ($periodLabel)", fmtTime(rows.sumOf { it.value }), BLUE, "Across all apps"))
+                body.addView(summary("Screen time ($periodLabel)", fmtTime(rows.sumOf { it.value }), BLUE, ""))
                 body.addView(appRows("Time by app", rows) { fmtTime(it) })
             }
         }
@@ -725,10 +739,54 @@ class MainActivity : Activity() {
             .show()
     }
 
+    private fun fmtLeft(ms: Long): String {
+        val d = ms / DAY
+        val h = (ms % DAY) / 3_600_000L
+        val m = (ms % 3_600_000L) / 60_000L
+        return when {
+            d > 0 -> "${d}d ${h}h ${m}m"
+            h > 0 -> "${h}h ${m}m"
+            else -> "${m}m"
+        }
+    }
+
+    private fun expiryCard(start: Long, expiry: Long, now: Long): LinearLayout {
+        val c = card()
+        val left = expiry - now
+        val total = (expiry - start).coerceAtLeast(1L)
+        val ratio = (left.toDouble() / total).coerceIn(0.0, 1.0)
+        val color = when {
+            left < DAY -> RED
+            ratio < 0.34 -> ORANGE
+            else -> GREEN
+        }
+        val df = SimpleDateFormat("d MMM yyyy, HH:mm", Locale.getDefault())
+        c.addView(label(if (left <= 0L) "Bundle expired" else "Bundle expires in", 13f, MUTED))
+        c.addView(label(if (left <= 0L) "Expired" else fmtLeft(left), 26f, color, true).apply {
+            setPadding(0, dp(4), 0, dp(10))
+        })
+        val track = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            weightSum = 1000f
+            background = rounded(TRACK, 6)
+            layoutParams = LinearLayout.LayoutParams(MATCH, dp(8))
+        }
+        track.addView(View(this).apply {
+            background = rounded(color, 6)
+            layoutParams = LinearLayout.LayoutParams(0, MATCH, maxOf(1f, (ratio * 1000).toFloat()))
+        })
+        c.addView(track)
+        c.addView(label("Expires ${df.format(expiry)}", 12f, MUTED).apply { setPadding(0, dp(8), 0, 0) })
+        return c
+    }
+
     private fun bundleDialog() {
-        val cal = Calendar.getInstance()
+        val cal = Calendar.getInstance().apply { add(Calendar.MINUTE, -3) }
         val df = SimpleDateFormat("EEE, d MMM yyyy", Locale.getDefault())
         val tf = SimpleDateFormat("HH:mm", Locale.getDefault())
+        val dfFull = SimpleDateFormat("EEE, d MMM yyyy, HH:mm", Locale.getDefault())
+        val expiryDays = listOf(1L, 7L, 30L)
+        var expiryIdx = 1
 
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -746,25 +804,70 @@ class MainActivity : Activity() {
         }
         val dateBtn = dialogButton(df.format(cal.time))
         val timeBtn = dialogButton(tf.format(cal.time))
-        dateBtn.setOnClickListener { pickDate(cal) { dateBtn.text = df.format(cal.time) } }
+        val expiryText = smallLabel("")
+        fun updateExpiry() {
+            expiryText.text = "Expires " + dfFull.format(cal.timeInMillis + expiryDays[expiryIdx] * DAY)
+        }
+        updateExpiry()
+        dateBtn.setOnClickListener { pickDate(cal) { dateBtn.text = df.format(cal.time); updateExpiry() } }
         timeBtn.setOnClickListener {
             TimePickerDialog(
                 this, themeId,
                 TimePickerDialog.OnTimeSetListener { _, h, mi ->
                     cal.set(Calendar.HOUR_OF_DAY, h); cal.set(Calendar.MINUTE, mi)
                     timeBtn.text = tf.format(cal.time)
+                    updateExpiry()
                 },
                 cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE), true
             ).show()
         }
 
-        val nowBtn = dialogButton("Use current date and time").apply {
+        val nowBtn = dialogButton("Reset to 3 minutes ago").apply {
             layoutParams = LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(0, dp(12), 0, 0) }
             setOnClickListener {
-                cal.timeInMillis = System.currentTimeMillis()
+                cal.timeInMillis = System.currentTimeMillis() - 3 * 60_000L
                 dateBtn.text = df.format(cal.time)
                 timeBtn.text = tf.format(cal.time)
+                updateExpiry()
             }
+        }
+
+        val expirySwitch = Switch(this)
+        val expiryRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(18), 0, 0)
+        }
+        val expiryTitles = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, WRAP, 1f)
+        }
+        expiryTitles.addView(TextView(this).apply {
+            text = "Bundle expires"
+            textSize = 15f
+            setTextColor(dlgText)
+            setTypeface(typeface, Typeface.BOLD)
+        })
+        expiryTitles.addView(TextView(this).apply {
+            text = "Optional"
+            textSize = 12f
+            setTextColor(dlgText)
+        })
+        expiryRow.addView(expiryTitles)
+        expiryRow.addView(expirySwitch)
+
+        val expiryBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        expiryBox.addView(smallLabel("Expires after"))
+        expiryBox.addView(choiceRow(listOf("Day", "Week", "Month"), expiryIdx) {
+            expiryIdx = it
+            updateExpiry()
+        })
+        expiryBox.addView(expiryText)
+        expirySwitch.setOnCheckedChangeListener { _, on ->
+            expiryBox.visibility = if (on) View.VISIBLE else View.GONE
         }
 
         box.addView(name)
@@ -773,7 +876,10 @@ class MainActivity : Activity() {
         box.addView(dateBtn)
         box.addView(smallLabel("Time the bundle was bought (tap to change)"))
         box.addView(timeBtn)
+        box.addView(smallLabel("Starts 3 minutes before now. Tap to change."))
         box.addView(nowBtn)
+        box.addView(expiryRow)
+        box.addView(expiryBox)
 
         AlertDialog.Builder(this, themeId)
             .setTitle("Set bundle")
@@ -785,7 +891,8 @@ class MainActivity : Activity() {
                 } else if (cal.timeInMillis > System.currentTimeMillis() + 60_000L) {
                     Toast.makeText(this, "Purchase time cannot be in the future", Toast.LENGTH_SHORT).show()
                 } else {
-                    BundleStore.save(this, gb, cal.timeInMillis, name.text.toString().ifBlank { "Victor" })
+                    val expMs = if (expirySwitch.isChecked) cal.timeInMillis + expiryDays[expiryIdx] * DAY else 0L
+                    BundleStore.save(this, gb, cal.timeInMillis, name.text.toString().ifBlank { "Victor" }, expMs)
                     BundleJobService.schedule(this)
                     MonitorService.ensure(this)
                     load()
