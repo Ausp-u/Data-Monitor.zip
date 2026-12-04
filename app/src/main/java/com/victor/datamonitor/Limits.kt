@@ -3,7 +3,6 @@ package com.victor.datamonitor
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.usage.UsageStatsManager
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
@@ -90,10 +89,9 @@ object LimitMonitor {
             if (l.pkg == null) DataStats.total(ctx, start, now)
             else DataStats.byApp(ctx, start, now).firstOrNull { it.pkg == l.pkg }?.value ?: 0L
         } else {
-            val usm = ctx.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
-            val map = usm.queryAndAggregateUsageStats(start, now)
-            if (l.pkg == null) map.values.sumOf { it.totalTimeInForeground }
-            else map[l.pkg]?.totalTimeInForeground ?: 0L
+            val rows = TimeStats.byApp(ctx, start, now)
+            if (l.pkg == null) minOf(rows.sumOf { it.value }, maxOf(0L, now - start))
+            else rows.firstOrNull { it.pkg == l.pkg }?.value ?: 0L
         }
     } catch (e: Exception) { 0L }
 

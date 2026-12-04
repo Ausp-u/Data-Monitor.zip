@@ -5,7 +5,6 @@ import android.app.AlertDialog
 import android.app.AppOpsManager
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
-import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
@@ -621,18 +620,9 @@ class MainActivity : Activity() {
             else -> {
                 val start = periodStart(now)
                 val end = periodEnd(now)
-                val usm = getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
-                val pm = packageManager
-                val rows = usm.queryAndAggregateUsageStats(start, end).values
-                    .filter { it.totalTimeInForeground > 60_000 }
-                    .sortedByDescending { it.totalTimeInForeground }
-                    .map {
-                        val name = try {
-                            pm.getApplicationLabel(pm.getApplicationInfo(it.packageName, 0)).toString()
-                        } catch (e: Exception) { it.packageName }
-                        AppUse(name, it.packageName, it.totalTimeInForeground)
-                    }
-                body.addView(summary("Screen time ($periodLabel)", fmtTime(rows.sumOf { it.value }), BLUE, ""))
+                val rows = TimeStats.byApp(this, start, end)
+                val totalTime = minOf(rows.sumOf { it.value }, maxOf(0L, end - start))
+                body.addView(summary("Screen time ($periodLabel)", fmtTime(totalTime), BLUE, ""))
                 body.addView(appRows("Time by app", rows) { fmtTime(it) })
             }
         }
