@@ -37,9 +37,19 @@ object BundleStore {
      * was bought. This is taken off so a bundle bought "now" starts near 0%.
      */
     private fun estimate(c: Context, startMs: Long): Pair<Long, Map<String, Long>> {
-        val hs = hourStart(startMs)
-        val he = hs + HOUR
         val now = System.currentTimeMillis()
+        val hs = hourStart(startMs)
+
+        // Bought just now: everything recorded so far counts as "before", so the bundle starts at 0.
+        if (now - startMs <= 15 * 60_000L) {
+            val end = hourStart(now) + HOUR
+            val apps = HashMap<String, Long>()
+            for (a in DataStats.byApp(c, hs, end)) apps[a.name] = a.value
+            return Pair(DataStats.total(c, hs, end), apps)
+        }
+
+        // Bought earlier: estimate the share of the purchase hour that came before the purchase.
+        val he = hs + HOUR
         val elapsed = minOf(now, he) - hs
         if (elapsed <= 0L) return Pair(0L, emptyMap<String, Long>())
         val frac = ((startMs - hs).toDouble() / elapsed).coerceIn(0.0, 1.0)
@@ -72,7 +82,7 @@ object BundleStore {
         return result.filter { it.value > 0L }.sortedByDescending { it.value }
     }
 
-    fun name(c: Context): String = p(c).getString("name", "Victor") ?: "Victor"
+    fun name(c: Context): String = (p(c).getString("name", "Victor") ?: "Victor").trim()
     fun lastMilestone(c: Context): Int = p(c).getInt("last", 0)
     fun setLastMilestone(c: Context, v: Int) = p(c).edit().putInt("last", v).apply()
 

@@ -15,6 +15,7 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.util.TypedValue
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
@@ -82,6 +83,7 @@ class MainActivity : Activity() {
     private var days = 0            // 0 = today, 7 = week, 30 = month, -1 = custom range
     private var mode = 0            // 0 = bundle, 1 = data, 2 = time, 3 = settings
     private var prevMode = 0
+    private var showAllApps = false
     private var bundlePeriod = 0    // 0 = since bought, 1 = today, 7 = week, -1 = custom
     private var customStart = 0L
     private var customEnd = 0L
@@ -234,7 +236,11 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(0, WRAP, 1f)
         }
         titles.addView(label("Data Monitor", 22f, WHITE, true))
-        subtitle = label("", 14f, Color.parseColor("#E6F0FF"))
+        subtitle = label("Track \u00B7 Monitor \u00B7 Stay in Control", 12f, Color.parseColor("#E6F0FF")).apply {
+            maxLines = 1
+            layoutParams = LinearLayout.LayoutParams(MATCH, WRAP)
+            setAutoSizeTextTypeUniformWithConfiguration(8, 12, 1, TypedValue.COMPLEX_UNIT_SP)
+        }
         titles.addView(subtitle)
         val bell = IconView(this, 4).apply {
             color = WHITE
@@ -254,7 +260,7 @@ class MainActivity : Activity() {
 
         val modeBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         listOf("Bundle", "Data", "Time").forEachIndexed { i, n ->
-            val t = tab(n, i) { mode = i; load() }
+            val t = tab(n, i) { mode = i; showAllApps = false; load() }
             modeTabs.add(t)
             modeBar.addView(t.box)
         }
@@ -384,21 +390,27 @@ class MainActivity : Activity() {
 
     private fun appRows(title: String, items: List<AppUse>, fmt: (Long) -> String): LinearLayout {
         val c = card()
-        c.addView(label(title, 16f, TEXT, true))
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        head.addView(label(title, 16f, TEXT, true).apply {
+            layoutParams = LinearLayout.LayoutParams(0, WRAP, 1f)
+        })
+        if (items.size > 5) {
+            head.addView(label(if (showAllApps) "Show less" else "View All \u2192", 13f, ACCENT, true).apply {
+                setPadding(dp(8), dp(6), 0, dp(6))
+                setOnClickListener { showAllApps = !showAllApps; load() }
+            })
+        }
+        c.addView(head)
         if (items.isEmpty()) {
             c.addView(label("Nothing recorded for this period yet.", 14f, MUTED).apply { setPadding(0, dp(10), 0, 0) })
             return c
         }
         val max = items.maxOf { it.value }.coerceAtLeast(1L)
-        for (item in items.take(30)) {
-            val ratio = item.value.toDouble() / max
-            val color = when {
-                ratio >= 0.80 -> RED
-                ratio >= 0.55 -> ORANGE
-                ratio >= 0.35 -> YELLOW
-                ratio >= 0.15 -> LIME
-                else -> GREEN
-            }
+        val shown = if (showAllApps) items.take(50) else items.take(5)
+        for (item in shown) {
             val rowBox = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -421,7 +433,7 @@ class MainActivity : Activity() {
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
             })
-            top.addView(label(fmt(item.value), 14f, color, true))
+            top.addView(label(fmt(item.value), 14f, TEXT, true))
             val track = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 weightSum = 1000f
@@ -430,7 +442,7 @@ class MainActivity : Activity() {
             }
             val w = maxOf(1, (item.value * 1000 / max).toInt())
             track.addView(View(this).apply {
-                background = rounded(color, 6)
+                background = rounded(ACCENT, 6)
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, w.toFloat())
             })
             col.addView(top)
@@ -503,7 +515,6 @@ class MainActivity : Activity() {
     // ---------- main screen ----------
 
     private fun load() {
-        subtitle.text = "Hello, ${BundleStore.name(this)}"
         modeTabs.forEachIndexed { i, t -> styleTab(t, mode < 3 && i == mode) }
         periodPills.forEach { (t, d) -> stylePill(t, d == days) }
         bundlePills.forEach { (t, p) -> stylePill(t, p == bundlePeriod) }
@@ -595,7 +606,6 @@ class MainActivity : Activity() {
                     stats.addView(stat("Bundle", DataStats.fmt(size), TEXT))
                     g.addView(stats)
                     val df = SimpleDateFormat("d MMM yyyy, HH:mm", Locale.getDefault())
-                    g.addView(label("Bought at ${df.format(start)}", 12f, MUTED).apply { setPadding(0, dp(12), 0, 0) })
                     body.addView(g)
                     val expiry = BundleStore.expiry(this)
                     if (expiry > 0L) body.addView(expiryCard(start, expiry, now))
@@ -741,32 +751,72 @@ class MainActivity : Activity() {
     }
 
     private fun expiryCard(start: Long, expiry: Long, now: Long): LinearLayout {
-        val c = card()
         val left = expiry - now
         val total = (expiry - start).coerceAtLeast(1L)
         val ratio = (left.toDouble() / total).coerceIn(0.0, 1.0)
-        val color = when {
-            left < DAY -> RED
-            ratio < 0.34 -> ORANGE
-            else -> GREEN
+        val state = when {
+            left < DAY -> 2
+            ratio < 0.34 -> 1
+            else -> 0
         }
-        val df = SimpleDateFormat("d MMM yyyy, HH:mm", Locale.getDefault())
-        c.addView(label(if (left <= 0L) "Bundle expired" else "Bundle expires in", 13f, MUTED))
-        c.addView(label(if (left <= 0L) "Expired" else fmtLeft(left), 26f, color, true).apply {
-            setPadding(0, dp(4), 0, dp(10))
+        fun cols(vararg hex: String) = IntArray(3) { Color.parseColor(hex[it]) }
+        val main = cols("#12A04A", "#FB8C00", "#E5534B")[state]
+        val bg = (if (dark) cols("#103B2A", "#3F2E10", "#4A1F28") else cols("#E6F7EC", "#FFF1DC", "#FDE8E6"))[state]
+        val border = (if (dark) cols("#1E6B47", "#7A5A1A", "#8A3640") else cols("#BFE6CC", "#F6D3A0", "#F3B9B3"))[state]
+        val trackCol = (if (dark) cols("#1B5A40", "#5A4217", "#6A2A33") else cols("#CBEBD6", "#F9DFB8", "#F7CFCB"))[state]
+        val sub = if (dark) MUTED else cols("#3D6B4F", "#8A5A12", "#8E2F29")[state]
+
+        val c = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(bg, 16, border)
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            layoutParams = LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(0, 0, 0, dp(14)) }
+        }
+
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val circle = LinearLayout(this).apply {
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(main)
+            }
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply { setMargins(0, 0, dp(10), 0) }
+        }
+        circle.addView(IconView(this, 5).apply {
+            color = WHITE
+            layoutParams = LinearLayout.LayoutParams(dp(18), dp(18))
+        })
+        head.addView(circle)
+        head.addView(label(if (left <= 0L) "Bundle expired" else "Bundle expires in", 13f, sub).apply {
+            layoutParams = LinearLayout.LayoutParams(0, WRAP, 1f)
+        })
+        val periodDays = Math.round((expiry - start).toDouble() / DAY).toInt()
+        val chipText = when (periodDays) { 1 -> "Day"; 7 -> "Week"; 30 -> "Month"; else -> "Custom" }
+        head.addView(label(chipText, 12f, main, true).apply {
+            background = rounded(if (dark) CARD else WHITE, 12)
+            setPadding(dp(12), dp(4), dp(12), dp(4))
+        })
+        c.addView(head)
+
+        c.addView(label(if (left <= 0L) "Expired" else fmtLeft(left), 26f, main, true).apply {
+            setPadding(0, dp(10), 0, dp(10))
         })
         val track = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             weightSum = 1000f
-            background = rounded(TRACK, 6)
+            background = rounded(trackCol, 6)
             layoutParams = LinearLayout.LayoutParams(MATCH, dp(8))
         }
         track.addView(View(this).apply {
-            background = rounded(color, 6)
+            background = rounded(main, 6)
             layoutParams = LinearLayout.LayoutParams(0, MATCH, maxOf(1f, (ratio * 1000).toFloat()))
         })
         c.addView(track)
-        c.addView(label("Expires ${df.format(expiry)}", 12f, MUTED).apply { setPadding(0, dp(8), 0, 0) })
+        val df = SimpleDateFormat("d MMM yyyy, HH:mm", Locale.getDefault())
+        c.addView(label("Expires ${df.format(expiry)}", 12f, sub).apply { setPadding(0, dp(8), 0, 0) })
         return c
     }
 
@@ -882,7 +932,7 @@ class MainActivity : Activity() {
                     Toast.makeText(this, "Purchase time cannot be in the future", Toast.LENGTH_SHORT).show()
                 } else {
                     val expMs = if (expirySwitch.isChecked) cal.timeInMillis + expiryDays[expiryIdx] * DAY else 0L
-                    BundleStore.save(this, gb, cal.timeInMillis, name.text.toString().ifBlank { "Victor" }, expMs)
+                    BundleStore.save(this, gb, cal.timeInMillis, name.text.toString().trim().ifBlank { "Victor" }, expMs)
                     BundleJobService.schedule(this)
                     MonitorService.ensure(this)
                     load()

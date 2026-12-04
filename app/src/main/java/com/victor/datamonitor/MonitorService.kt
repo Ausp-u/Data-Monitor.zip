@@ -50,9 +50,8 @@ class MonitorService : Service() {
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
         )
         val n = Notification.Builder(this, "monitor")
-            .setSmallIcon(android.R.drawable.stat_notify_sync)
-            .setContentTitle("Data Monitor is watching your usage")
-            .setContentText("Alerts are checked about every 30 seconds")
+            .setSmallIcon(R.drawable.ic_stat_monitor)
+            .setContentTitle("Data Monitor is running in the background")
             .setContentIntent(pi)
             .setOngoing(true)
             .build()

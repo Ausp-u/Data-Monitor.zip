@@ -28,7 +28,7 @@ object BundleMonitor {
             NotificationChannel(CHANNEL, "Bundle usage", NotificationManager.IMPORTANCE_HIGH)
         )
         val n = Notification.Builder(ctx, CHANNEL)
-            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setSmallIcon(R.drawable.ic_stat_monitor)
             .setContentTitle("Dear ${BundleStore.name(ctx)}, you have used $milestone percent of your bundle")
             .setContentText("Used ${DataStats.fmt(used)} of ${DataStats.fmt(size)}")
             .setStyle(Notification.BigTextStyle().bigText(sb.toString()))

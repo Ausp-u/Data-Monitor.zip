@@ -145,7 +145,7 @@ object LimitMonitor {
             NotificationChannel(CHANNEL, "Usage limits", NotificationManager.IMPORTANCE_HIGH)
         )
         val n = Notification.Builder(ctx, CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_dialog_alert)
+            .setSmallIcon(R.drawable.ic_stat_monitor)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(Notification.BigTextStyle().bigText(body))

@@ -60,6 +60,12 @@ class IconView(ctx: Context, private val type: Int) : View(ctx) {
                 p.style = Paint.Style.FILL
                 c.drawCircle(s * 0.5f, s * 0.88f, s * 0.07f, p)
             }
+            5 -> {
+                c.drawLine(s * 0.28f, s * 0.16f, s * 0.72f, s * 0.16f, p)
+                c.drawLine(s * 0.28f, s * 0.84f, s * 0.72f, s * 0.84f, p)
+                c.drawLine(s * 0.32f, s * 0.16f, s * 0.68f, s * 0.84f, p)
+                c.drawLine(s * 0.68f, s * 0.16f, s * 0.32f, s * 0.84f, p)
+            }
             else -> {
                 c.drawCircle(s * 0.5f, s * 0.5f, s * 0.16f, p)
                 for (i in 0 until 8) {
